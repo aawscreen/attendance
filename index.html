@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Morning Exercise Attendance</title>
+<style>
+:root{--bg:#f6f7fb;--card:#fff;--text:#1d2433;--muted:#6b7385;--line:#e3e6ee;--ac:#3b5bdb;--g:#2b8a3e;--r:#c92a2a;--y:#d19a00}
+@media (prefers-color-scheme:dark){:root{--bg:#13161d;--card:#1c212c;--text:#e8ebf2;--muted:#9aa3b5;--line:#2c3342;--ac:#748ffc;--g:#51cf66;--r:#ff8787;--y:#ffd43b;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px;overflow-x:auto}
+.bar{display:flex;justify-content:space-between;align-items:center;margin:6px 0 10px}
+.sm{color:var(--muted);font-size:.82rem}
+.s-on{color:var(--g)}.s-late{color:var(--y)}.s-abs{color:var(--r)}
+input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);margin:3px 0;max-width:100%}
+input.num{width:80px}
+button{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text);cursor:pointer;margin:2px}
+button.pri,button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.st{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.nm{flex:1;min-width:120px;font-weight:600}
+.tag{background:var(--line);border-radius:6px;padding:1px 6px;font-size:.75rem;font-weight:400}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;text-align:center}
+.stats b{display:block;font-size:1.3rem}.stats span{font-size:.75rem;color:var(--muted)}
+.note{background:var(--ac);color:#fff;border-radius:10px;padding:10px;margin-bottom:12px}
+label{display:block;font-size:.85rem;margin-top:6px}
+table{border-collapse:collapse;width:100%;font-size:.88rem}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+textarea{width:100%;height:120px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px}
+</style>
+</head>
+<body>
+<main id="app">Loading…</main>
+<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import{getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import{getFirestore,doc,getDoc,getDocs,setDoc,updateDoc,deleteDoc,addDoc,collection,writeBatch,increment,query,orderBy,limit}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyDfTYOmpggNWlz_3NgJy7JaiJ-Itv5CQrc",authDomain:"morning-exercise-attendance.firebaseapp.com",projectId:"morning-exercise-attendance",storageBucket:"morning-exercise-attendance.firebasestorage.app",messagingSenderId:"224436802772",appId:"1:224436802772:web:6cefac6a273e7980831741"});
+const auth=getAuth(app),db=getFirestore(app);
+const $=i=>document.getElementById(i),v=i=>$(i).value.trim();
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const EM=u=>u.toLowerCase()+"@attendance.app",PW=p=>p+"Mx#7";
+let me=null,uid=null,cfg=null,U=[],AM={},C=[],AU=[],tab="dash",scr="in",note="",adate=null,rmonth=null,csv="",busy=false,reg=false,rows=[];
+const tm=s=>{const a=s.split(":");return+a[0]*60+ +a[1]},fmt=m=>("0"+Math.floor(m/60)).slice(-2)+":"+("0"+m%60).slice(-2);
+const nowI=()=>{const s=new Date().toLocaleString("en-CA",{timeZone:"Asia/Kolkata",hour12:false});return{d:s.slice(0,10),m:(+s.slice(12,14)%24)*60+ +s.slice(15,17)}};
+const isOpen=()=>{const m=nowI().m;return cfg.mode=="open"||(cfg.mode=="auto"&&m>=cfg.open&&m<=cfg.close)};
+const pts=m=>m<cfg.open+cfg.ontime?{s:"On Time",p:2}:{s:"Late",p:1};
+const students=()=>U.filter(u=>u.role=="student");
+const eff=(id,d)=>{const r=AM[d+"_"+id];if(r)return r;const n=nowI();return d<n.d||(d==n.d&&!isOpen()&&n.m>cfg.close)?{status:"Absent",points:0}:{status:"Not marked",points:0}};
+const total=id=>{let t=(U.find(u=>u.id==id)||{}).adj||0;for(const k in AM)if(AM[k].uid==id)t+=AM[k].points;return t};
+const sc=s=>s=="On Time"?"s-on":s=="Late"?"s-late":s=="Absent"?"s-abs":"";
+const sp=s=>`<b class="${sc(s)}">${esc(s)}</b>`;
+const aud=a=>addDoc(collection(db,"audit"),{t:nowI().d+" "+fmt(nowI().m),by:me.username,a});
+const rec=(id,d,s,p,m)=>setDoc(doc(db,"att",d+"_"+id),{uid:id,date:d,status:s,points:p,by:uid,min:m});
+
+async function load(){
+  const s=await getDoc(doc(db,"settings","main"));
+  if(s.exists())cfg=s.data();
+  else if(me.role=="admin"){cfg={open:420,close:440,ontime:10,mode:"auto"};await setDoc(doc(db,"settings","main"),cfg)}
+  else cfg={open:420,close:440,ontime:10,mode:"closed"};
+  U=(await getDocs(collection(db,"users"))).docs.map(d=>({id:d.id,...d.data()}));
+  AM={};(await getDocs(collection(db,"att"))).docs.forEach(d=>AM[d.id]=d.data());
+  if(me.role=="admin"){
+    C=(await getDocs(collection(db,"codes"))).docs.map(d=>({id:d.id,...d.data()}));
+    AU=(await getDocs(query(collection(db,"audit"),orderBy("t","desc"),limit(100)))).docs.map(d=>d.data());
+  }
+}
+function render(){
+  const n=nowI();
+  let h=`<div class="bar"><b>Morning Exercise Attendance</b><span class="sm">IST <span id="clk">${fmt(n.m)}</span></span></div>`;
+  if(note)h+=`<div class="note">${esc(note)}</div>`;
+  $("app").innerHTML=h+(me&&cfg?shell():me?"Loading…":authView());
+}
+const field=(id,l,t,x)=>`<label>${l}</label><input id="${id}" type="${t||"text"}" ${x||""}>`;
+const pin=(id,l)=>field(id,l||"4-digit PIN","password",'inputmode="numeric" maxlength="4"');
+function authView(){
+  let h=`<div class="tabs">${[["in","Login"],["st","Student sign-up"],["te","Teacher sign-up"]].map(t=>`<button data-a="scr" data-v="${t[0]}" class="${scr==t[0]?"on":""}">${t[1]}</button>`).join("")}</div><div class="card">`;
+  if(scr=="in")h+=field("lu","Username")+pin("lp","PIN")+`<br><button class="pri" data-a="login">Log in</button><p class="sm">Forgot your PIN? Ask your admin to remove your profile, then register again with a new username.</p>`;
+  if(scr=="st")h+=field("n","Full name")+field("u","Username")+field("e","Email","email")+field("c","Class")+pin("p")+`<br><button class="pri" data-a="regs">Create account</button>`;
+  if(scr=="te")h+=field("n","Full name")+field("u","Username")+field("e","Email","email")+field("ph","Phone number")+field("sub","Subject")+field("c","Assigned class/group")+field("code","Teacher registration code")+pin("p")+`<br><button class="pri" data-a="regt">Create account</button>`;
+  return h+"</div>";
+}
+const navs=()=>{const a=[["dash","Dashboard"],["att","Attendance"]];if(me.role=="student")a.push(["my","My Attendance"]);a.push(["lb","Leaderboard"]);if(me.role=="admin")a.push(["ppl","People"],["rep","Reports"],["set","Settings"],["aud","Audit"]);return a};
+function shell(){
+  if(me.role!="admin"&&["ppl","rep","set","aud"].includes(tab))tab="dash";
+  if(me.role!="student"&&tab=="my")tab="dash";
+  return `<div class="card row"><span>${esc(me.name)} <span class="tag">${me.role}</span></span><button data-a="out">Log out</button></div><div class="tabs">${navs().map(t=>`<button data-a="tab" data-v="${t[0]}" class="${tab==t[0]?"on":""}">${t[1]}</button>`).join("")}</div>`+({dash:vDash,att:vAtt,my:vMy,lb:vLb,ppl:vPpl,rep:vRep,set:vSet,aud:vAud}[tab])();
+}
+function vDash(){
+  const n=nowI(),o=isOpen(),c={};students().forEach(u=>{const s=eff(u.id,n.d).status;c[s]=(c[s]||0)+1});
+  const h=`<div class="card"><b>Attendance window: ${o?'<span class="s-on">OPEN</span>':'<span class="s-abs">CLOSED</span>'}</b><div class="sm">${fmt(cfg.open)} to ${fmt(cfg.close)} IST (mode: ${cfg.mode}). First ${cfg.ontime} minutes = On Time (2 pts), then Late (1 pt), after closing = Absent (0).</div></div>`;
+  if(me.role=="student"){const e=eff(uid,n.d);return h+`<div class="card">Today: ${sp(e.status)} · ${e.points} pts<br>Total points: <b>${total(uid)}</b></div>`}
+  return h+`<div class="card stats">${Object.keys(c).map(k=>`<div><b class="${sc(k)}">${c[k]}</b><span>${k}</span></div>`).join("")||"No students yet."}</div>`;
+}
+function vAtt(){
+  const n=nowI();
+  if(me.role=="student"){const r=AM[n.d+"_"+uid];return `<div class="card"><b>Mark my attendance</b><p>${r?`You are marked ${sp(r.status)} today (${r.points} pts).`:isOpen()?'<button class="pri" data-a="self">I am here</button>':"The window is closed. Today counts as absent unless a teacher or admin marks you."}</p></div>`}
+  if(me.role=="teacher")return `<div class="card"><b>Today (${n.d})</b><div class="sm">You can mark unmarked students for today only (0 pts). You cannot edit existing records.</div>${students().map(u=>`<div class="st"><span class="nm">${esc(u.name)} <span class="sm">${esc(u.cls||"")}</span></span>${sp(eff(u.id,n.d).status)}${AM[n.d+"_"+u.id]?"":`<button data-a="tmark" data-u="${u.id}">Mark present</button>`}</div>`).join("")||"<p>No students yet.</p>"}</div>`;
+  adate=adate||n.d;
+  return `<div class="card"><b>Admin: mark or edit any date</b><br><input type="date" id="ad" value="${adate}"> <button data-a="ad">Go</button>${U.filter(u=>u.role!="admin").map((u,i)=>{const r=AM[adate+"_"+u.id],e=eff(u.id,adate);return `<div class="st"><span class="nm">${esc(u.name)} <span class="tag">${u.role}</span></span>${sp(e.status)}<span class="sm"> · ${e.points} pts</span><input type="time" id="t${i}" value="${r&&r.min!=null?fmt(r.min):""}"><select id="s${i}"><option>On Time</option><option>Late</option><option>Absent</option></select><button data-a="amark" data-u="${u.id}" data-i="${i}">Save</button></div>`}).join("")||"<p>No participants yet.</p>"}</div>`;
+}
+function vMy(){
+  const ds=[...new Set([nowI().d,...Object.values(AM).filter(r=>r.uid==uid).map(r=>r.date)])].sort().reverse();
+  return `<div class="card"><b>My attendance</b> · total ${total(uid)} pts${ds.map(d=>{const e=eff(uid,d);return `<div class="st"><span class="nm">${d}</span>${sp(e.status)}<span>${e.points} pts</span></div>`}).join("")}</div>`;
+}
+function vLb(){
+  const st=students().map(u=>({u,t:total(u.id)})).sort((a,b)=>b.t-a.t);
+  return `<div class="card"><b>Leaderboard</b>${st.map((x,i)=>`<div class="st"><span>${i+1}.</span><span class="nm">${esc(x.u.name)}</span><b>${x.t} pts</b>${me.role=="admin"?`<input type="number" id="j${i}" class="num" placeholder="+/-"><button data-a="adj" data-u="${x.u.id}" data-i="${i}">Adjust</button>`:""}</div>`).join("")||"<p>No students yet.</p>"}</div>`;
+}
+function vPpl(){
+  return `<div class="card"><b>People</b>${U.map(u=>`<div class="st"><span class="nm">${esc(u.name)} <span class="tag">${u.role}</span><div class="sm">@${esc(u.username)} · ${esc(u.cls||"")}</div></div>${u.role!="admin"?`<button data-a="mkadm" data-u="${u.id}">Make admin</button>`:""}${u.id!=uid?`<button data-a="rm" data-u="${u.id}">Remove</button>`:""}</div>`).join("")}</div>
+<div class="card"><b>Teacher registration codes</b>${C.map(c=>`<div class="st"><span class="nm">${esc(c.id)}</span><span class="sm">expires ${esc(c.exp)} · used ${c.used}/${c.limit}</span><button data-a="rmcode" data-u="${esc(c.id)}">Delete</button></div>`).join("")}${field("cc","New code")+field("ce","Expiry date","date")+field("cl","Usage limit","number")}<br><button class="pri" data-a="addcode">Add code</button></div>`;
+}
+function vRep(){
+  rmonth=rmonth||nowI().d.slice(0,7);
+  const days=[...new Set(Object.values(AM).map(r=>r.date))].filter(d=>d.slice(0,7)==rmonth).sort();
+  rows=students().map(u=>{let a=0,b=0,c=0,t=0,p=0;days.forEach(d=>{const e=eff(u.id,d);if(e.status=="On Time")a++;else if(e.status=="Late")b++;else if(e.status=="Absent")c++;else if(e.status!="Not marked")t++;p+=e.points});return[u.name,u.cls||"",a,b,c,t,p]});
+  return `<div class="card"><b>Monthly report</b><br><input type="month" id="rm" value="${rmonth}"> <button data-a="rmon">Show</button><div class="sm">${days.length} session day(s) recorded</div><table><tr><th>Name</th><th>Class</th><th>On time</th><th>Late</th><th>Absent</th><th>By teacher</th><th>Pts</th></tr>${rows.map(r=>`<tr>${r.map(x=>`<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table><br><button data-a="csv">Export CSV</button></div>${csv?`<div class="card"><b>CSV</b> <button data-a="copy">Copy</button><textarea readonly>${esc(csv)}</textarea></div>`:""}`;
+}
+const sel=(id,max,val)=>{let o="";for(let i=0;i<max;i++){const s=("0"+i).slice(-2);o+=`<option${s==val?" selected":""}>${s}</option>`}return `<select id="${id}">${o}</select>`};
+function vSet(){
+  const o=fmt(cfg.open).split(":"),c=fmt(cfg.close).split(":");
+  return `<div class="card"><b>Settings</b><label>Window opens (IST)</label>${sel("oh",24,o[0])} : ${sel("om",60,o[1])}<label>Window closes (IST)</label>${sel("ch",24,c[0])} : ${sel("cm",60,c[1])}<label>Window mode</label><select id="md">${["auto","open","closed"].map(m=>`<option value="${m}"${cfg.mode==m?" selected":""}>${{auto:"Automatic (by time)",open:"Force open",closed:"Force closed"}[m]}</option>`).join("")}</select><br><button class="pri" data-a="savecfg">Save</button><p class="sm">Keep the window between 05:30 and 23:59 IST.</p></div>`;
+}
+const vAud=()=>`<div class="card"><b>Audit history</b>${AU.map(a=>`<div class="st"><span class="sm">${esc(a.t)}</span><span class="nm">${esc(a.a)}</span><span class="sm">by ${esc(a.by)}</span></div>`).join("")||"<p>Nothing yet.</p>"}</div>`;
+
+async function register(t){
+  const x={u:v("u").toLowerCase(),n:v("n"),e:v("e"),p:$("p").value,c:v("c")},ph=t?v("ph"):"",sub=t?v("sub"):"",code=t?v("code"):"";
+  if(!x.u||!x.n||!x.e||!x.c||(t&&(!ph||!sub||!code)))throw new Error("Please fill in every field.");
+  if(!/^[a-z0-9_.]+$/.test(x.u))throw new Error("Username: letters, numbers, _ and . only.");
+  if(!/^\d{4}$/.test(x.p))throw new Error("PIN must be exactly 4 digits.");
+  reg=true;
+  try{
+    const cr=await createUserWithEmailAndPassword(auth,EM(x.u),PW(x.p));
+    try{
+      const bt=writeBatch(db),prof={username:x.u,name:x.n,role:t?"teacher":"student",cls:x.c,adj:0};
+      if(t)prof.code=code;
+      bt.set(doc(db,"users",cr.user.uid),prof);
+      bt.set(doc(db,"private",cr.user.uid),{email:x.e,phone:ph,subject:sub});
+      if(t)bt.update(doc(db,"codes",code),{used:increment(1)});
+      await bt.commit();
+    }catch(er){await cr.user.delete();throw new Error(t?"Invalid, expired or used-up teacher code.":"Could not create the account.")}
+    await signOut(auth);scr="in";note="Account created. Please log in.";
+  }catch(er){
+    if(er.code=="auth/email-already-in-use")throw new Error("That username is taken.");
+    throw er;
+  }finally{reg=false}
+}
+document.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-a]");if(!b||busy)return;
+  const a=b.dataset.a,x=b.dataset.u,n=nowI();note="";busy=true;
+  try{
+    if(a=="tab")tab=b.dataset.v;
+    else if(a=="scr")scr=b.dataset.v;
+    else if(a=="out"){await signOut(auth);tab="dash"}
+    else if(a=="login"){
+      try{await signInWithEmailAndPassword(auth,EM(v("lu")),PW($("lp").value))}catch(er){throw new Error("Wrong username or PIN.")}
+      busy=false;return;
+    }
+    else if(a=="regs")await register(false);
+    else if(a=="regt")await register(true);
+    else if(a=="self"){const p=pts(n.m);await rec(uid,n.d,p.s,p.p,n.m);note=`Marked ${p.s} (+${p.p} pts)`}
+    else if(a=="tmark"){await rec(x,n.d,"Present (by teacher)",0,n.m)}
+    else if(a=="ad")adate=$("ad").value||adate;
+    else if(a=="amark"){const s=$("s"+b.dataset.i).value,t=$("t"+b.dataset.i).value;await rec(x,adate,s,{"On Time":2,"Late":1,"Absent":0}[s],t?tm(t):n.m);await aud(`Set ${(U.find(u=>u.id==x)||{}).username} ${adate} to ${s}${t?" at "+t:""}`)}
+    else if(a=="adj"){const d=parseInt($("j"+b.dataset.i).value,10);if(d){await updateDoc(doc(db,"users",x),{adj:increment(d)});await aud(`Adjusted points of ${(U.find(u=>u.id==x)||{}).username} by ${d}`)}}
+    else if(a=="mkadm"){await updateDoc(doc(db,"users",x),{role:"admin"});await aud("Made "+(U.find(u=>u.id==x)||{}).username+" an admin")}
+    else if(a=="rm"){const un=(U.find(u=>u.id==x)||{}).username;await deleteDoc(doc(db,"users",x));await deleteDoc(doc(db,"private",x));await aud("Removed "+un)}
+    else if(a=="addcode"){const cl=parseInt(v("cl"),10);if(v("cc")&&v("ce")&&cl>0){await setDoc(doc(db,"codes",v("cc")),{exp:v("ce"),limit:cl,used:0});await aud("Added code "+v("cc"))}else throw new Error("Fill in code, expiry and a usage limit.")}
+    else if(a=="rmcode"){await deleteDoc(doc(db,"codes",x));await aud("Deleted code "+x)}
+    else if(a=="rmon"){rmonth=$("rm").value||rmonth;csv=""}
+    else if(a=="csv")csv="Name,Class,On time,Late,Absent,By teacher,Points\n"+rows.map(r=>r.map(y=>'"'+String(y).replace(/"/g,'""')+'"').join(",")).join("\n");
+    else if(a=="copy"){try{await navigator.clipboard.writeText(csv);note="Copied."}catch(er){note="Select the text and copy it."}}
+    else if(a=="savecfg"){
+      const op=tm($("oh").value+":"+$("om").value),cl=tm($("ch").value+":"+$("cm").value);
+      if(cl<=op)throw new Error("Closing time must be after opening time.");
+      cfg={open:op,close:cl,ontime:cfg.ontime,mode:$("md").value};await setDoc(doc(db,"settings","main"),cfg);await aud(`Settings: ${fmt(op)}-${fmt(cl)}, ${cfg.mode}`);note="Saved.";
+    }
+    if(me&&!["tab","scr","out"].includes(a))await load();
+  }catch(er){note=er.code=="permission-denied"?"Not allowed right now (the server refused it).":er.message}
+  busy=false;render();
+});
+onAuthStateChanged(auth,async u=>{
+  if(reg)return;
+  if(!u){me=null;uid=null;render();return}
+  uid=u.uid;
+  const p=await getDoc(doc(db,"users",uid));
+  if(!p.exists()){note="This account has no profile. Ask your admin.";await signOut(auth);return}
+  me={id:uid,...p.data()};render();await load();render();
+});
+setInterval(()=>{const c=$("clk");if(c)c.textContent=fmt(nowI().m);if(me&&cfg&&!busy&&(tab=="dash"||(tab=="att"&&me.role=="student")))render()},15000);
+render();
+</script>
+</body>
+</html>
